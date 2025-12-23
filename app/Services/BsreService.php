@@ -16,19 +16,24 @@ class BsreService
         $this->baseUrl = config('bsre.base_url');
         $this->username = config('bsre.username');
         $this->password = config('bsre.password');
+        $this->isMock = config('bsre.mock', false); // Initialize isMock
     }
 
     /**
      * Sign PDF with QR Code using BSRE API
      */
-    public function signWithQR($filePath, $nik, $passphrase, $position, $options = [])
+    public function signWithQR($filePath, $nik, $passphrase, $position = [])
     {
-        if (config('bsre.mock')) {
-            Log::info('BSRE Mock: Signing document ' . $filePath);
+        // Best Practice: Gunakan Mock Mode untuk Development/Testing
+        if ($this->isMock) {
+            Log::info('BSRE Mock Signing: ' . basename($filePath));
+
+            // Dalam mode mock, kita kembalikan file asli (yang sudah ada footernya)
+            // seolah-olah sudah ditandatangani oleh BSrE.
             return [
                 'success' => true,
-                'file_content' => file_get_contents($filePath), // Return same file for mock
-                'response_data' => ['mock' => true]
+                'file_content' => file_get_contents($filePath),
+                'message' => 'MOCK SIGNATURE SUCCESS'
             ];
         }
 
@@ -37,93 +42,56 @@ class BsreService
             $base64File = base64_encode($fileContent);
 
             $payload = [
-                'file' => $base64File,
                 'nik' => $nik,
                 'passphrase' => $passphrase,
+                'file' => $base64File,
                 'tampilan' => 'visible',
-                'page' => (int) ($position['page'] ?? 1),
-                'xAxis' => (float) ($position['x'] ?? 0),
-                'yAxis' => (float) ($position['y'] ?? 0),
-                'width' => (float) ($position['width'] ?? 100),
-                'height' => (float) ($position['height'] ?? 40),
-                'reason' => $options['reason'] ?? 'Tanda Tangan Elektronik',
-                'location' => $options['location'] ?? 'Surabaya',
-                'linkQR' => $options['linkQR'] ?? '',
-                // Parameter 'image' if custom image needed
+                'page' => $position['page'] ?? 1,
+                'image' => true, // Menggunakan QR Code default BSrE
+                'xAxis' => $position['x'] ?? 100,
+                'yAxis' => $position['y'] ?? 100,
+                'width' => $position['width'] ?? 100,
+                'height' => $position['height'] ?? 100,
             ];
 
-            // Handle API version variations (v1 vs v2 parameter names might differ slightly, using standard v2 params here)
-            // Some BSRE implementations use 'signatureProperties' array instead of direct coords
-            // Adjusting to common standard for /sign/pdf
-            
-            // Adjusting payload for /api/v2/sign/pdf usually requires specific structure
-            // NOTE: This structure depends highly on exact BSRE documentation which can vary.
-            // Using a generic structure often used.
-            
-            // If the endpoint is /api/v2/sign/pdf
+            // TODO: Sesuaikan struktur payload dengan dokumentasi versi BSRE yang digunakan
+            // NOTE: Struktur ini sangat bergantung pada dokumentasi BSRE yang bisa bervariasi.
+            // Menggunakan struktur umum.
+
+            // Jika endpoint adalah /api/v2/sign/pdf
             $endpoint = $this->baseUrl . '/sign/pdf';
 
             $response = Http::withBasicAuth($this->username, $this->password)
-                ->timeout(60) // Signing takes time
+                ->timeout(config('bsre.timeout', 60))
                 ->post($endpoint, $payload);
 
             if ($response->successful()) {
-                // Determine if response is file download or JSON
-                // Usually BSRE returns the signed PDF binary directly or a JSON with ID
-                
-                // Assuming it returns the PDF binary if successful (common in Esign Client v2)
-                // Or sometimes it returns JSON. Let's check Content-Type.
-                $contentType = $response->header('Content-Type');
-                
-                if (str_contains($contentType, 'application/pdf')) {
-                    return [
-                        'success' => true,
-                        'file_content' => $response->body(),
-                        'response_data' => []
-                    ];
-                }
-                
-                // Check if JSON
-                $json = $response->json();
-                if (isset($json['id_dokumen'])) {
-                    // We might need to download it separately if only ID returned
-                    return $this->downloadDocument($json['id_dokumen']);
-                }
-                
-                // If it is binary but Header is generic
-                if (strlen($response->body()) > 1000) {
-                     return [
-                        'success' => true,
-                        'file_content' => $response->body(),
-                        'response_data' => []
-                    ];
-                }
-
+                // Mengembalikan konten file PDF yang sudah ditandatangani
+                // Biasanya BSRE mengembalikan file binary atau base64
+                // Asumsi: mengembalikan binary stream
                 return [
-                    'success' => false,
-                    'message' => 'Format responses tidak dikenali',
-                    'debug' => $response->body()
+                    'success' => true,
+                    'file_content' => $response->body()
                 ];
             }
 
-            Log::error('BSRE Sign Error', ['status' => $response->status(), 'body' => $response->body()]);
-            
-            // Try to parse error message
-            $errorMessage = 'Gagal melakukan tanda tangan ke server BSRE.';
-            try {
+            Log::error('BSRE Sign Error: ' . $response->body());
+
+            // Format pesan error yang lebih jelas dari BSrE jika ada
+            $errorMsg = 'Gagal melakukan tanda tangan ke BSrE.';
+            if ($response->header('Content-Type') === 'application/json') {
                 $json = $response->json();
-                if (isset($json['error'])) $errorMessage = $json['error'];
-                if (isset($json['message'])) $errorMessage = $json['message'];
-            } catch (\Exception $e) {}
+                if (isset($json['error']))
+                    $errorMsg .= ' ' . $json['error'];
+            }
 
             return [
                 'success' => false,
-                'message' => $errorMessage,
-                'status_code' => $response->status()
+                'message' => $errorMsg . ' (' . $response->status() . ')'
             ];
 
         } catch (\Exception $e) {
-            Log::error('BSRE Exception', ['message' => $e->getMessage()]);
+            Log::error('BSRE Exception: ' . $e->getMessage());
             return [
                 'success' => false,
                 'message' => 'Terjadi kesalahan sistem: ' . $e->getMessage()
@@ -131,86 +99,104 @@ class BsreService
         }
     }
 
+    /**
+     * Verifikasi dokumen PDF yang sudah ditandatangani.
+     * Menggunakan endpoint /verify dari API BSrE.
+     *
+     * @param string $filePath Path file PDF yang akan diverifikasi
+     * @return array Hasil verifikasi
+     */
+    public function verifyDocument($filePath)
+    {
+        try {
+            $fileContent = file_get_contents($filePath);
+            $base64File = base64_encode($fileContent);
+
+            $endpoint = $this->baseUrl . '/verify';
+
+            $response = Http::withBasicAuth($this->username, $this->password)
+                ->timeout(config('bsre.timeout', 60))
+                ->post($endpoint, [
+                    'file' => $base64File
+                ]);
+
+            // Log response body untuk debugging
+            Log::info('BSRE Verify Response: ' . $response->body());
+
+            if ($response->successful()) {
+                return [
+                    'success' => true,
+                    'data' => $response->json() // Asumsi format respons JSON
+                ];
+            }
+
+            return [
+                'success' => false,
+                'message' => 'Dokumen tidak valid atau gagal diverifikasi. (' . $response->status() . ') - ' . $response->body()
+            ];
+
+        } catch (\Exception $e) {
+            Log::error('BSRE Verify Exception: ' . $e->getMessage());
+            return [
+                'success' => false,
+                'message' => 'Terjadi kesalahan saat verifikasi: ' . $e->getMessage()
+            ];
+        }
+    }
+
+    /**
+     * Download dokumen yang sudah ditandatangani berdasarkan ID Dokumen BSrE.
+     *
+     * @param string $idDokumen ID Dokumen dari BSrE
+     * @return array [success, file_content]
+     */
     public function downloadDocument($idDokumen)
     {
         try {
             $endpoint = $this->baseUrl . '/sign/download/' . $idDokumen;
-            
+
             $response = Http::withBasicAuth($this->username, $this->password)
-                ->timeout(60)
+                ->timeout(config('bsre.timeout', 60))
                 ->get($endpoint);
 
             if ($response->successful()) {
-                 return [
-                    'success' => true,
-                    'file_content' => $response->body(),
-                    'response_data' => ['id_dokumen' => $idDokumen]
-                ];
-            }
-            
-            return [
-                'success' => false,
-                'message' => 'Gagal mendownload dokumen signed.'
-            ];
-        } catch (\Exception $e) {
-            return ['success' => false, 'message' => $e->getMessage()];
-        }
-    }
-
-    public function verify($filePath)
-    {
-        if (config('bsre.mock')) {
-             return [
-                'success' => true,
-                'data' => [
-                    'details' => [
-                        [
-                            'info_signer' => [
-                                'nama_signer' => 'MOCK USER (TEST)',
-                                'nik' => '1234567890123456',
-                                'issuer' => 'BSrE'
-                            ]
-                        ]
-                    ]
-                ]
-            ];
-        }
-
-        try {
-             $fileContent = file_get_contents($filePath);
-            
-            $response = Http::withBasicAuth($this->username, $this->password)
-                ->attach('signed_file', $fileContent, 'document.pdf')
-                ->post($this->baseUrl . '/verify/pdf');
-                
-            if ($response->successful()) {
                 return [
                     'success' => true,
-                    'data' => $response->json()
+                    'file_content' => $response->body()
                 ];
             }
-            
+
             return [
                 'success' => false,
-                'message' => 'Verifikasi gagal: ' . $response->body()
+                'message' => 'Gagal mendownload dokumen. (' . $response->status() . ')'
             ];
+
         } catch (\Exception $e) {
-            return ['success' => false, 'message' => $e->getMessage()];
+            return [
+                'success' => false,
+                'message' => 'Exception: ' . $e->getMessage()
+            ];
         }
     }
 
+    /**
+     * Cek status user BSrE berdasarkan NIK.
+     *
+     * @param string $nik NIK user
+     * @return array [success, status (ACTIVE/EXPIRED/etc)]
+     */
     public function checkUserStatus($nik)
     {
-         if (config('bsre.mock')) {
-            return [
-                'success' => true,
-                'data' => ['status' => 'ACTIVE', 'nik' => $nik]
-            ];
-        }
-
         try {
+            // Endpoint to check status, e.g. /user/status/{nik}
+            $endpoint = $this->baseUrl . '/user/status/' . $nik;
+
+            // Debugging
+            Log::info("Checking BSrE User Status for NIK: {$nik} at {$endpoint}");
+
             $response = Http::withBasicAuth($this->username, $this->password)
-                ->get($this->baseUrl . '/user/status/' . $nik);
+                ->timeout(config('bsre.timeout', 60))
+                ->get($endpoint);
 
             if ($response->successful()) {
                 return [
@@ -221,7 +207,7 @@ class BsreService
 
             return [
                 'success' => false,
-                'message' => 'Gagal mengecek status user.'
+                'message' => 'Gagal mengecek status user. Status: ' . $response->status() . ' Body: ' . $response->body()
             ];
 
         } catch (\Exception $e) {

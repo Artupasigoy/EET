@@ -11,9 +11,7 @@ class DocumentController extends Controller
 {
     public function show(Document $document)
     {
-        if (Auth::user()->role !== 'superuser' && $document->user_id !== Auth::id()) {
-            abort(403);
-        }
+        $this->authorize('view', $document);
 
         $path = $document->stored_filename;
 
@@ -21,14 +19,12 @@ class DocumentController extends Controller
             abort(404);
         }
 
-        return response()->file(Storage::path($path));
+        return response()->download(Storage::path($path), $document->original_filename);
     }
 
     public function showSigned(Document $document)
     {
-        if (Auth::user()->role !== 'superuser' && $document->user_id !== Auth::id()) {
-            abort(403);
-        }
+        $this->authorize('view', $document);
 
         if ($document->status !== 'signed' || !$document->signed_filename) {
             abort(404);
@@ -40,6 +36,6 @@ class DocumentController extends Controller
             abort(404);
         }
 
-        return response()->file(Storage::path($path));
+        return response()->download(Storage::path($path), 'signed_' . $document->original_filename);
     }
 }

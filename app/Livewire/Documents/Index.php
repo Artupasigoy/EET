@@ -20,32 +20,39 @@ class Index extends Component
         $this->resetPage();
     }
 
+    /**
+     * Verify user can access the document (owner or superuser)
+     */
+    private function authorizeDocument(Document $document): void
+    {
+        $this->authorize('view', $document);
+    }
+
     public function download($id)
     {
         $document = Document::findOrFail($id);
-        
-        // Authorization check
-        if (Auth::user()->role !== 'superuser' && $document->user_id !== Auth::id()) {
-            abort(403);
-        }
+        $this->authorize('view', $document);
 
         $path = $document->status === 'signed' ? $document->signed_filename : $document->stored_filename;
-        
+
         if (!Storage::exists($path)) {
             $this->dispatch('error', 'File tidak ditemukan.');
             return;
         }
 
-        return response()->download(Storage::path($path), $document->original_filename);
+        $downloadName = $document->original_filename;
+        if ($document->status === 'signed') {
+            $info = pathinfo($document->original_filename);
+            $downloadName = $info['filename'] . '_signed.' . $info['extension'];
+        }
+
+        return response()->download(Storage::path($path), $downloadName);
     }
 
     public function delete($id)
     {
         $document = Document::findOrFail($id);
-
-        if (Auth::user()->role !== 'superuser' && $document->user_id !== Auth::id()) {
-            abort(403);
-        }
+        $this->authorize('delete', $document);
 
         // Delete physical files
         if (Storage::exists($document->stored_filename)) {
@@ -62,10 +69,11 @@ class Index extends Component
     public function render()
     {
         $user = Auth::user();
-        
+
         $query = Document::query();
 
-        if ($user->role !== 'superuser') {
+        // Superuser sees all files, others only their own
+        if (!$user->isSuperuser()) {
             $query->where('user_id', $user->id);
         }
 

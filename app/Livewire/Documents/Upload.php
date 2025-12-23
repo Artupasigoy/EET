@@ -29,14 +29,19 @@ class Upload extends Component
             'file' => 'required|file|mimes:pdf|max:10240', // 10MB
         ]);
 
+        if (empty(Auth::user()->nik)) {
+            $this->addError('file', 'Anda harus melengkapi NIK pada profil sebelum mengupload dokumen.');
+            return;
+        }
+
         $this->isUploading = true;
 
         try {
             Log::info('Upload started for user ' . Auth::id());
-            
+
             $originalFilename = $this->file->getClientOriginalName();
             $storedFilename = $this->file->store('documents');
-            
+
             Log::info('File stored at ' . $storedFilename);
 
             $document = Document::create([
@@ -49,7 +54,7 @@ class Upload extends Component
             ]);
 
             Log::info('Document record created: ' . $document->id);
-            
+
             session()->flash('success', 'Dokumen berhasil diupload.');
             return $this->redirect(route('documents.sign', ['document' => $document->id]), navigate: true);
 

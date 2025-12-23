@@ -20,19 +20,19 @@ class Login extends Component
 
     public function login()
     {
-        $credentials = $this->validate([
+        $this->validate([
             'email' => 'required|email',
             'password' => 'required',
         ]);
 
-        // Cek user aktif
-        $user = \App\Models\User::where('email', $this->email)->first();
-        if ($user && !$user->is_active) {
-            $this->addError('email', 'Akun Anda dinonaktifkan. Hubungi administrator.');
-            return;
-        }
-
         if (Auth::attempt(['email' => $this->email, 'password' => $this->password], $this->remember)) {
+            // Check if user is active after successful auth
+            if (!Auth::user()->is_active) {
+                Auth::logout();
+                $this->addError('email', 'Akun Anda dinonaktifkan. Hubungi administrator.');
+                return;
+            }
+
             session()->regenerate();
             return redirect()->intended(route('dashboard'));
         }

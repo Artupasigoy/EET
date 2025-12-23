@@ -21,9 +21,11 @@ Route::middleware('auth')->group(function () {
     Route::get('/documents/upload', Upload::class)->name('documents.upload');
     Route::get('/documents/sign/{document?}', Sign::class)->name('documents.sign');
     Route::get('/verify', Verify::class)->name('documents.verify');
-    
-    Route::get('/admin/users', Users::class)->name('admin.users')->middleware('can:admin');
-    
+
+    Route::get('/admin/users', Users::class)->name('admin.users')->middleware('can:view-admin');
+    Route::get('/admin/activities', \App\Livewire\Admin\ActivityLogs::class)->name('admin.activities')->middleware('can:superuser');
+    Route::get('/admin/impersonate/{user}', [\App\Http\Controllers\ImpersonateController::class, 'impersonate'])->name('admin.impersonate')->middleware('can:superuser');
+
     Route::get('/documents/{document}/view', [\App\Http\Controllers\DocumentController::class, 'show'])->name('documents.show');
     Route::get('/documents/{document}/signed', [\App\Http\Controllers\DocumentController::class, 'showSigned'])->name('documents.show-signed');
 

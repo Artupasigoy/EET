@@ -11,18 +11,31 @@ class Dashboard extends Component
     public function render()
     {
         $user = Auth::user();
-        
+
+        // Optimized: Single query with aggregates
+        $userStats = Document::selectRaw("
+            COUNT(*) as total,
+            SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending,
+            SUM(CASE WHEN status = 'signed' THEN 1 ELSE 0 END) as signed,
+            SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failed
+        ")->where('user_id', $user->id)->first();
+
         $stats = [
-            'total' => Document::where('user_id', $user->id)->count(),
-            'pending' => Document::where('user_id', $user->id)->where('status', 'pending')->count(),
-            'signed' => Document::where('user_id', $user->id)->where('status', 'signed')->count(),
-            'failed' => Document::where('user_id', $user->id)->where('status', 'failed')->count(),
+            'total' => $userStats->total ?? 0,
+            'pending' => $userStats->pending ?? 0,
+            'signed' => $userStats->signed ?? 0,
+            'failed' => $userStats->failed ?? 0,
         ];
 
-        // Jika superuser, tampilkan statistik global
-        if ($user->role === 'superuser') {
-            $stats['total_all'] = Document::count();
-            $stats['pending_all'] = Document::where('status', 'pending')->count();
+        // Global stats for superuser
+        if ($user->isSuperuser()) {
+            $globalStats = Document::selectRaw("
+                COUNT(*) as total_all,
+                SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_all
+            ")->first();
+
+            $stats['total_all'] = $globalStats->total_all ?? 0;
+            $stats['pending_all'] = $globalStats->pending_all ?? 0;
         }
 
         $recentDocuments = Document::where('user_id', $user->id)

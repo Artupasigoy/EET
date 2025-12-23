@@ -12,6 +12,25 @@ class User extends Authenticatable
     /** @use HasFactory<\Database\Factories\UserFactory> */
     use HasFactory, Notifiable;
 
+    const ROLE_SUPERUSER = 'superuser';
+    const ROLE_ADMIN = 'admin';
+    const ROLE_USER = 'user';
+
+    public function isSuperuser(): bool
+    {
+        return $this->role === self::ROLE_SUPERUSER;
+    }
+
+    public function isAdmin(): bool
+    {
+        return $this->role === self::ROLE_ADMIN;
+    }
+
+    public function isUser(): bool
+    {
+        return $this->role === self::ROLE_USER;
+    }
+
     /**
      * The attributes that are mass assignable.
      *
@@ -24,6 +43,7 @@ class User extends Authenticatable
         'nik',
         'role',
         'is_active',
+        'tte_status',
     ];
 
     /**
@@ -47,5 +67,10 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    public function documents()
+    {
+        return $this->hasMany(Document::class);
     }
 }

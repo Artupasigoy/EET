@@ -6,5 +6,15 @@ use Illuminate\Database\Eloquent\Model;
 
 class SignatureLog extends Model
 {
-    //
+    protected $guarded = [];
+
+    public function document()
+    {
+        return $this->belongsTo(Document::class);
+    }
+
+    public function user()
+    {
+        return $this->belongsTo(User::class);
+    }
 }

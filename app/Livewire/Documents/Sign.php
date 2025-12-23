@@ -12,7 +12,7 @@ use Livewire\Component;
 class Sign extends Component
 {
     public Document $document;
-    
+
     // UI State
     public $passphrase = '';
     public $showPassphraseModal = false;
@@ -33,16 +33,14 @@ class Sign extends Component
         $this->document = $document;
 
         // Authorization
-        if (Auth::user()->role !== 'superuser' && $document->user_id !== Auth::id()) {
-            abort(403);
-        }
+        $this->authorize('view', $document);
 
         // Check if already signed
         if ($document->status === 'signed') {
             return redirect()->route('documents.index')->with('error', 'Dokumen sudah ditandatangani.');
         }
 
-        if (!Auth::user()->nik && Auth::user()->role !== 'superuser') {
+        if (!Auth::user()->nik && !Auth::user()->isSuperuser()) {
             session()->flash('error', 'Anda belum memiliki NIK. Hubungi admin untuk melengkapi profil.');
             return redirect()->route('dashboard');
         }
@@ -56,33 +54,38 @@ class Sign extends Component
         $this->y = $coords['y'];
         $this->width = $coords['width'];
         $this->height = $coords['height'];
-        
+
         $this->showPassphraseModal = true;
         $this->errorMessage = '';
-        $this->passphrase = '';
+
+        // Reset pesan error sebelumnya
+        $this->errorMessage = '';
+        $this->passphrase = ''; // Added to clear passphrase
     }
 
+    /**
+     * Proses utama penandatanganan dokumen.
+     * Dipanggil ketika form modal disubmit.
+     * 
+     * Note: Footer teks tidak ditambahkan karena BSrE sudah menambahkan
+     * QR Code sebagai bukti keabsahan tanda tangan elektronik.
+     */
     public function sign(BsreService $bsreService)
     {
+        // Validasi input passphrase tidak boleh kosong
         $this->validate([
             'passphrase' => 'required',
         ]);
 
-        $this->isProcessing = true;
+        $user = Auth::user();
         $this->errorMessage = '';
+        $this->isProcessing = true;
 
         try {
-            $user = Auth::user();
+            // Path file fisik dokumen asli yang akan ditandatangani
             $filePath = Storage::path($this->document->stored_filename);
 
-            // Prepare signature position logic
-            // NOTE: BSRE usually expects absolute points (mm or dpi based) or pixel.
-            // Coordinate conversion from Web Viewer (Pixels) to PDF Points is critical.
-            // Usually PDF is 72 DPI. 
-            // We'll trust the JS to send relative or converted coordinates, 
-            // OR we pass coordinates as they are if BSRE API handles visual placement logic.
-            
-            // For now, passing raw values captured.
+            // Persiapkan posisi tanda tangan (koordinat dari canvas JS)
             $position = [
                 'page' => $this->page,
                 'x' => $this->x,
@@ -91,46 +94,50 @@ class Sign extends Component
                 'height' => $this->height,
             ];
 
-            // Call BSRE Service
-            $nik = $user->nik ?? '0000000000000000'; // Fallback for testing/admin
-            $result = $bsreService->signWithQR($filePath, $nik, $this->passphrase, $position);
+            // Validasi: Pastikan NIK user tersedia (mandatory dari BSrE)
+            if (empty($user->nik)) {
+                $this->errorMessage = 'NIK tidak ditemukan. Lengkapi profil Anda terlebih dahulu.';
+                return;
+            }
+
+            // Panggil service BSrE untuk melakukan tanda tangan
+            // BSrE akan menambahkan QR Code sebagai bukti keabsahan
+            $result = $bsreService->signWithQR($filePath, $user->nik, $this->passphrase, $position);
 
             if ($result['success']) {
-                // Save signed file
-                // Filename: signed_{original_name}
-                $info = pathinfo($this->document->stored_filename);
-                $signedFilename = $info['dirname'] . '/signed_' . $info['basename'];
-                
+                // Simpan file hasil tanda tangan (format: slug-original-name_signed_timestamp.pdf)
+                $originalName = pathinfo($this->document->original_filename, PATHINFO_FILENAME);
+                $safeName = \Illuminate\Support\Str::slug($originalName);
+                $signedFilename = 'signed/' . $safeName . '_signed_' . time() . '.pdf';
                 Storage::put($signedFilename, $result['file_content']);
 
-                // Update Document
+                // Update status dokumen di database
                 $this->document->update([
                     'status' => 'signed',
                     'signed_filename' => $signedFilename,
                     'signed_at' => now(),
-                    'signature_page' => $this->page,
-                    'signature_x' => $this->x,
-                    'signature_y' => $this->y,
-                    'signature_width' => $this->width,
-                    'signature_height' => $this->height,
                 ]);
 
-                // Log Activity
+                // Buat log aktivitas tanda tangan
                 SignatureLog::create([
                     'document_id' => $this->document->id,
                     'user_id' => $user->id,
-                    'action' => 'sign',
-                    'signature_position' => json_encode($position),
-                    'status' => 'success',
+                    'signer_nik' => $user->nik,
+                    'signer_name' => $user->name,
+                    'signed_at' => now(),
                     'ip_address' => request()->ip(),
                     'user_agent' => request()->userAgent(),
                 ]);
 
-                session()->flash('success', 'Dokumen berhasil ditandatangani!');
-                $this->redirect(route('documents.index'));
+                $this->showPassphraseModal = false;
+
+                // Beri notifikasi sukses ke user
+                session()->flash('success', 'Dokumen berhasil ditandatangani secara elektronik.');
+                return redirect()->route('documents.index');
             } else {
+                // Tampilkan pesan error dari BSrE jika gagal
                 $this->errorMessage = $result['message'];
-                
+
                 // Log Failed Attempt
                 SignatureLog::create([
                     'document_id' => $this->document->id,
@@ -144,6 +151,7 @@ class Sign extends Component
             }
 
         } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::error('Sign Exception: ' . $e->getMessage());
             $this->errorMessage = 'Error: ' . $e->getMessage();
         } finally {
             $this->isProcessing = false;
@@ -155,3 +163,4 @@ class Sign extends Component
         return view('livewire.documents.sign')->title('Tanda Tangan Dokumen - E-Signature BSRE');
     }
 }
+

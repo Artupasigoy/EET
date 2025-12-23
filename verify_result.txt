@@ -1,0 +1,14 @@
+=== Testing UserPolicy ===
+Superuser viewAny User: PASS
+Admin viewAny User: PASS
+User viewAny User: PASS
+Admin update User: PASS
+Admin update Superuser: PASS
+
+=== Testing DocumentPolicy ===
+Superuser view Document: PASS
+Debug: User ID type: integer Value: 3
+Debug: Doc User ID type: integer Value: 3
+Owner view Document: PASS
+Other User view Document: PASS
+Owner delete Document: PASS
